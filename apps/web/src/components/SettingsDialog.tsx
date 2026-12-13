@@ -24,6 +24,7 @@ import { SettingsProfile } from "./SettingsProfile.js";
 import { SettingsVariants } from "./SettingsVariants.js";
 import { SettingsKeys } from "./SettingsKeys.js";
 import { SettingsSources } from "./SettingsSources.js";
+import type { BrowserModel } from "../browser-embedder.js";
 import type { Backup } from "./use-backup.js";
 import type { useSetup } from "./use-setup.js";
 
@@ -46,6 +47,8 @@ interface SettingsDialogProps {
   profile?: { store: ProfileStore; newId?: () => string } | undefined;
   /** Export and import of all data and of the profile; without it the data section offers the settings file only. */
   backup?: Backup | undefined;
+  /** The model that runs in the browser, for the embedding task; without it the AI tasks page shows no download. */
+  browserModel?: BrowserModel | undefined;
   /** Whether the app has an application log; without it the section for the no-answer period is left out. */
   applications?: boolean | undefined;
   /** Where the demotion patterns are kept; they belong to the application log, so the section needs `applications` as well. */
@@ -71,7 +74,7 @@ function plain(text: string): string {
  * chosen section on the right. Focus moves into it when it opens, stays inside while it is open and goes back to where
  * it came from when it closes; Esc, the close button and a click beside the dialog close it.
  */
-export function SettingsDialog({ messages, initial, plugins, setup, language, colorScheme, reach, companies, profile, backup, applications, patternStorage, riskWeights, telemetry, onReopenSetup, onClose }: SettingsDialogProps) {
+export function SettingsDialog({ messages, initial, plugins, setup, language, colorScheme, reach, companies, profile, backup, browserModel, applications, patternStorage, riskWeights, telemetry, onReopenSetup, onClose }: SettingsDialogProps) {
   const text = messages.setup.dialog;
   const titleId = useId();
   const headingId = useId();
@@ -217,7 +220,7 @@ export function SettingsDialog({ messages, initial, plugins, setup, language, co
               {shown === "riskWeights" && riskWeights && <SettingsRiskWeights messages={messages} weights={riskWeights.weights} onChange={riskWeights.onChange} />}
               {shown === "patterns" && <SettingsPatterns messages={messages} storage={patternStorage} />}
               {shown === "ai" && <SettingsAi messages={messages} ai={setup.ai} />}
-              {shown === "aiTasks" && <SettingsAiTasks messages={messages} tasks={setup.aiTasks} />}
+              {shown === "aiTasks" && <SettingsAiTasks messages={messages} tasks={setup.aiTasks} browserModel={browserModel} />}
               {shown === "telemetry" && telemetry && <SettingsTelemetry messages={messages} store={telemetry.store} saveFile={telemetry.saveFile} now={telemetry.now} />}
               {shown === "companies" && <CompanyPanel messages={messages} {...companies} />}
               {shown === "data" && (
