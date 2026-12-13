@@ -213,6 +213,21 @@ export {
   type ApplicationDisplayStatus,
 } from "./application-timeline.js";
 export {
+  applicationOutcome,
+  exportOutcomes,
+  OUTCOME_CLASSES,
+  OUTCOME_SCHEMA_VERSION,
+  parseOutcomeDataset,
+  parseOutcomeDatasetText,
+  POSITIVE_OUTCOMES,
+  serializeOutcomeDataset,
+  type ApplicationOutcome,
+  type OutcomeClass,
+  type OutcomeDataset,
+  type OutcomeEntry,
+  type OutcomeExclusions,
+} from "./application-outcomes.js";
+export {
   applicationStatistics,
   THIN_GROUP_SIZE,
   type ApplicationStatistics,
