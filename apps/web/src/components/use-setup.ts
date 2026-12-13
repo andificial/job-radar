@@ -1,6 +1,5 @@
-import { AI_PROVIDERS, AI_TASK_IDS, applyAiPreset, type AiPresetId, type AiPresetResult, type AiSetupProviderSpec, type SourcePlugin } from "@job-radar/core";
+import { AI_PROVIDERS, AI_TASK_IDS, applyAiPreset, checkAiEndpoint, type AiEndpointCheck, type AiTaskId, type AiTaskSetting, type AiTaskSettings, type AiPresetId, type AiPresetResult, type AiSetupProviderSpec, type SourcePlugin } from "@job-radar/core";
 import { useMemo, useRef, useState } from "preact/hooks";
-import { checkAiEndpoint, type AiEndpointCheck, type AiTaskId, type AiTaskSetting, type AiTaskSettings } from "@job-radar/core";
 import { aiCapabilitiesOf, AI_KEY_PROVIDERS, hasEndpoint, isKeyOptional, splitStoredKeys, storedKeysOf, withRemembered, type AiEndpointProvider, type AiKeys, type AiKeyProvider, type AiKeyTester, type AiKeyTestResult, type AiProviderFactory } from "../ai-keys.js";
 import { DEFAULT_AI_ENDPOINTS, endpointOf, loadAiEndpoints, saveAiEndpoints, type AiEndpoints } from "../ai-endpoints.js";
 import { loadOllamaSetUp, saveOllamaSetUp } from "../ollama-set-up-flag.js";
