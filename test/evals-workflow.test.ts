@@ -32,10 +32,14 @@ describe("the evals workflow", () => {
     expect(workflow).toMatch(/if: github\.event_name != 'pull_request' \|\|/);
   });
 
-  it("holds the least permissions: read contents, write pull request comments", () => {
+  it("holds the least permissions: the eval job reads contents and writes pull request comments, the drift job alone writes issues", () => {
     const permissions = [...workflow.matchAll(/^ +permissions:\n((?: {6,}\S.*\n)+)/gm)].map((match) => match[1]?.trim().split("\n").map((line) => line.trim()));
-    expect(permissions).toEqual([["contents: read", "pull-requests: write"]]);
+    expect(permissions).toEqual([
+      ["contents: read", "pull-requests: write"],
+      ["contents: read", "issues: write"],
+    ]);
     expect(workflow).not.toMatch(/write-all|id-token|actions: write|contents: write/);
+    expect(workflow).not.toMatch(/^permissions:/m);
   });
 
   it("reads the values of the secrets only in the step that runs the evals, and only through the secrets context", () => {
@@ -95,6 +99,30 @@ describe("the evals workflow", () => {
     expect(workflow).toContain("<!-- job-radar-evals -->");
     expect(workflow).toContain("-X PATCH");
     expect(workflow).toContain("-X POST");
+  });
+
+  it("opens the drift issue from a separate job that runs on the schedule only, after a drift, and holds no secret", () => {
+    const drift = workflow.slice(workflow.indexOf("\n  drift-issue:"));
+    expect(drift).toMatch(/needs: evals/);
+    expect(drift).toContain("github.event_name == 'schedule'");
+    expect(drift).toContain("needs.evals.outputs.drift == 'true'");
+    expect(drift).not.toMatch(/secrets\./);
+    expect(drift).not.toContain("npm run eval");
+    expect(drift).not.toContain("claude-code");
+    expect(drift).toContain("GH_TOKEN: ${{ github.token }}");
+    // The eval job never holds the permission to write issues.
+    expect(workflow.slice(0, workflow.indexOf("\n  drift-issue:"))).not.toContain("issues: write");
+  });
+
+  it("compares the matching run with the baseline in the eval job, fails the run on drift and keeps the record the comparison needs", () => {
+    expect(workflow).toContain("id: compare");
+    expect(workflow).toContain("npm run --silent drift -- compare");
+    expect(workflow).toMatch(/Fail the run on drift[\s\S]*steps\.compare\.outputs\.drift == 'true'[\s\S]*exit 1/);
+    // The matching run keeps its record; the explanation and mail runs keep --no-record, so the newest record is the matching one.
+    expect(workflow).toMatch(/npm run eval -- --stage reranked --cost-ceiling "\$EVAL_COST_CEILING_USD" > eval-report\.txt/);
+    expect(workflow).not.toMatch(/--stage reranked[^\n]*--no-record/);
+    expect(workflow.indexOf("name: Run the eval")).toBeLessThan(workflow.indexOf("name: Compare with the baseline"));
+    expect(workflow.indexOf("name: Compare with the baseline")).toBeLessThan(workflow.indexOf("name: Report"));
   });
 
   it("is not a required check: the required checks stay ci, gitleaks and review", () => {
