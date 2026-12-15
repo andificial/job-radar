@@ -163,6 +163,34 @@ describe("explaining the fit of a posting", () => {
     expect(fake.requests).toHaveLength(1);
   });
 
+  it("sets the explanation in the shared AI container and codes met must-haves green and missing ones red, each with a text marker", async () => {
+    const { root } = await mount();
+    await openDetail(root, "Fleet Tools Lead");
+    await waitForText(root);
+    act(() => explainButtons(root)[0]!.click());
+    await vi.waitFor(() => expect(root.querySelector(".explanation-result")).not.toBeNull());
+
+    const part = root.querySelector<HTMLElement>(".ai-part")!;
+    expect(part.querySelector(".ai-badge")?.textContent).toBe("AI");
+    expect(part.querySelector("[data-part=ai-source]")?.textContent).toMatch(/ · /);
+    const list = (kind: string, tier: string) => part.querySelector<HTMLElement>(`.requirements[data-kind=${kind}][data-tier=${tier}]`)!;
+    // The icon is decorative: the heading's words say met or missing once, and the icon is hidden from screen readers.
+    expect(list("met", "must").querySelector(".req-marker")?.getAttribute("aria-hidden")).toBe("true");
+    expect(list("met", "must").querySelector("h4")?.textContent).not.toMatch(/Met\b/);
+    expect(list("missing", "must").querySelector(".req-marker")?.getAttribute("aria-hidden")).toBe("true");
+    expect(list("missing", "must").textContent).toContain("Customer success operations");
+    expect(list("met", "nice").querySelector(".req-marker")?.getAttribute("aria-hidden")).toBe("true");
+    expect(list("missing", "nice").textContent).toContain("Open source");
+
+    // Collapsing keeps the result and makes no new request; the posting text sits outside the container.
+    const requests = (root.querySelector(".ai-part-body") as HTMLElement).innerHTML;
+    act(() => part.querySelector<HTMLButtonElement>(".ai-toggle")!.click());
+    expect(part.querySelector<HTMLElement>(".ai-part-body")!.hidden).toBe(true);
+    act(() => part.querySelector<HTMLButtonElement>(".ai-toggle")!.click());
+    expect(part.querySelector(".ai-part-body")!.innerHTML).toBe(requests);
+    expect(part.contains(root.querySelector(".posting-section"))).toBe(false);
+  });
+
   it("marks an undecided statement as similar with the embedding task's model, and shows a borderline one as similar with the note not fully checked", async () => {
     const answers = [verdict({ mustHavesMet: [statement("Roadmap planning", "You plan the roadmap", "pos-lead"), statement("Mentoring", "You mentor juniors", "pos-lead")], niceToHavesMet: [] })];
     // The vectors of claim and quote of each statement: cosines 1 and 0.8, against the default thresholds 0.88 and 0.78, so similar, then borderline.
@@ -225,6 +253,9 @@ describe("explaining the fit of a posting", () => {
     expect(flagged[0]?.querySelector(".flag.unsupported")?.textContent).toBe("Unsupported");
     expect(flagged[0]?.textContent).toContain("The quote is not in the posting.");
     expect(flagged[1]?.textContent).toContain("The fact is not in your profile.");
+    // A list holding an unsupported statement gets no green "met" marker: colour and text agree.
+    expect(root.querySelector(".requirements[data-tier=must][data-kind=met]")).toBeNull();
+    expect(root.querySelector(".requirements[data-tier=must][data-kind=check] .req-marker")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("sends the posting text and the facts of the variant to the provider and model of the explanation task, in the UI language", async () => {

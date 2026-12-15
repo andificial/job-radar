@@ -263,6 +263,13 @@ export const de: Messages = {
       },
     },
   },
+  aiPart: {
+    badge: "KI",
+    badgeTitle: "Von einem KI-Modell erzeugt, nicht Teil der Stelle",
+    source: (provider: string, model: string) => `${provider} · ${model}`,
+    collapse: "Einklappen",
+    expand: "Ausklappen",
+  },
   explanation: {
     heading: "Erklärung der Passung",
     button: "Passung erklären",
@@ -927,6 +934,7 @@ export const de: Messages = {
     back: "Zurück",
     page: (title: string, company: string) => `Stelle: ${title} bei ${company}`,
     text: "Volltext",
+    postingHeading: "Stellentext",
     loading: "Der Volltext wird geladen …",
     failed: (message: string) => `Der Volltext konnte nicht geladen werden: ${message}`,
     unavailable: "In dieser Ansicht gibt es keinen Volltext. Öffne die Stelle, um sie auf der Seite der Quelle zu lesen.",
