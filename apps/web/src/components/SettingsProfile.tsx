@@ -1,9 +1,11 @@
-import { CONTACT_KINDS, extractFacts, extractProfile, type AiPdfDocument, type FactsDraft, type Profile, type ProfileDraft, type ProfileMaster, type ProfileStore } from "@job-radar/core";
+import { extractFacts, extractProfile, type AiPdfDocument, type FactsDraft, type Profile, type ProfileDraft, type ProfileMaster, type ProfileStore } from "@job-radar/core";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Messages } from "../i18n/en.js";
 import { cvExtractionPlan, cvPdfAllowed, extractionCostPlan, factCount, FACT_LISTS, MAX_CV_PDF_BYTES, profileFromReview, profileProblemText, profileWithAddedFacts, readCvPdf, type CvFileProblem, type FactList } from "../profile-import.js";
 import { estimatesOf, type FactRecord, type ProfileSession, type Reviewed } from "../profile-session.js";
 import { PrivacyLink } from "./PrivacyLink.js";
+import { FactField, factWithField, FIELDS, type FieldSpec } from "./FactField.js";
+import { ProfileEditor } from "./ProfileEditor.js";
 import type { useSetup } from "./use-setup.js";
 import { AI_CALLS } from "../ai-calls.js";
 
@@ -17,52 +19,9 @@ interface SettingsProfileProps {
   session?: ProfileSession | undefined;
 }
 
-type InputKind = "text" | "number" | "lines" | "level" | "contact-kind";
-interface FieldSpec {
-  key: string;
-  input: InputKind;
-  /** An empty input leaves the field out. */
-  optional?: boolean;
-}
-
-const FIELDS: Record<FactList, readonly FieldSpec[]> = {
-  positions: [
-    { key: "title", input: "text" },
-    { key: "company", input: "text" },
-    { key: "start", input: "text" },
-    { key: "end", input: "text", optional: true },
-    { key: "summary", input: "text", optional: true },
-    { key: "achievements", input: "lines" },
-  ],
-  skills: [
-    { key: "name", input: "text" },
-    { key: "years", input: "number", optional: true },
-    { key: "lastUsedYear", input: "number", optional: true },
-  ],
-  languages: [
-    { key: "name", input: "text" },
-    { key: "level", input: "level" },
-  ],
-  education: [
-    { key: "degree", input: "text" },
-    { key: "institution", input: "text" },
-    { key: "year", input: "number", optional: true },
-  ],
-  certifications: [
-    { key: "name", input: "text" },
-    { key: "year", input: "number", optional: true },
-  ],
-  contact: [
-    { key: "kind", input: "contact-kind" },
-    { key: "value", input: "text" },
-  ],
-};
-
-const LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2", "native"] as const;
-
 type Stored = { state: "loading" } | { state: "none" } | { state: "profile"; profile: Profile } | { state: "unreadable"; message: string };
 type SaveProblem = { kind: "invalid" | "failed"; message: string } | { kind: "changed" };
-type Mode = "cv" | "facts";
+type Mode = "edit" | "cv" | "facts";
 type Source = "text" | "pdf";
 const NO_FACTS: ProfileMaster = { positions: [], skills: [], languages: [], education: [], certifications: [], contact: [] };
 type Stage = "paste" | "confirm" | "extracting" | "review" | "saving" | "saved";
@@ -92,7 +51,13 @@ export function SettingsProfile({ messages, store, tasks, newId = () => crypto.r
   const text = messages.setup.dialog.profile;
   // A review kept from before the dialog was closed is shown again.
   const [stage, setStage] = useState<Stage>(() => (session?.review ? "review" : "paste"));
-  const [mode, setMode] = useState<Mode>("cv");
+  const [mode, setModeState] = useState<Mode>("cv");
+  // Until the user picks a mode, a saved profile opens the editor and no profile the CV import.
+  const modeChosen = useRef(false);
+  const setMode = (choice: Mode) => {
+    modeChosen.current = true;
+    setModeState(choice);
+  };
   const [source, setSource] = useState<Source>("text");
   const [cv, setCv] = useState("");
   const [pdf, setPdf] = useState<{ name: string; document: AiPdfDocument } | undefined>();
@@ -122,7 +87,11 @@ export function SettingsProfile({ messages, store, tasks, newId = () => crypto.r
   const loadStored = () => {
     setStored({ state: "loading" });
     store.load().then(
-      (profile) => alive.current && setStored(profile ? { state: "profile", profile } : { state: "none" }),
+      (profile) => {
+        if (!alive.current) return;
+        setStored(profile ? { state: "profile", profile } : { state: "none" });
+        if (!modeChosen.current) setModeState(profile ? "edit" : "cv");
+      },
       (error: unknown) => alive.current && setStored({ state: "unreadable", message: messageOf(error) }),
     );
   };
@@ -247,6 +216,8 @@ export function SettingsProfile({ messages, store, tasks, newId = () => crypto.r
   };
 
   const restart = () => {
+    // Another import or more facts: the page stays in the mode the user worked in.
+    modeChosen.current = true;
     setResult(undefined);
     setFailure(undefined);
     setAdded(undefined);
@@ -259,69 +230,14 @@ export function SettingsProfile({ messages, store, tasks, newId = () => crypto.r
   const change = (list: FactList, index: number, spec: FieldSpec, raw: string) => {
     // A message about the last save does not outlive the edit that may fix it.
     setSaveProblem((current) => (current?.kind === "changed" ? current : undefined));
-    setFacts((current) => {
-      if (!current) return current;
-      const value: unknown = spec.input === "number" ? (raw.trim() === "" ? undefined : Number(raw)) : spec.input === "lines" ? raw.split("\n").map((line) => line.trim()).filter((line) => line !== "") : raw;
-      const empty = value === undefined || (spec.optional === true && value === "");
-      const facts = current[list].map((fact, at) => {
-        if (at !== index) return fact;
-        const { [spec.key]: _old, ...others } = fact;
-        return (empty ? others : { ...others, [spec.key]: value }) as FactRecord;
-      });
-      return { ...current, [list]: facts };
-    });
+    setFacts((current) => (current ? { ...current, [list]: current[list].map((fact, at) => (at === index ? factWithField(fact, spec, raw) : fact)) } : current));
   };
   const remove = (list: FactList, index: number) =>
     setFacts((current) => (current ? { ...current, [list]: current[list].filter((_fact, at) => at !== index) } : current));
 
-  const field = (list: FactList, index: number, fact: FactRecord, spec: FieldSpec) => {
-    const label = text.fields[list][spec.key as never] as string;
-    const value = fact[spec.key];
-    const common = { "data-field": spec.key };
-    return (
-      <label class="profile-field" key={spec.key} data-kind={spec.input}>
-        <span>{label}</span>
-        {spec.input === "text" && (
-          <input type="text" {...common} autocomplete="off" value={typeof value === "string" ? value : ""} onInput={(event) => change(list, index, spec, (event.currentTarget as HTMLInputElement).value)} />
-        )}
-        {spec.input === "number" && (
-          <input
-            type="number"
-            {...common}
-            step="any"
-            value={typeof value === "number" ? value : ""}
-            onInput={(event) => {
-              const field = event.currentTarget as HTMLInputElement;
-              // Text the browser cannot read as a number yet (a lone "-") is left to be finished, not erased.
-              if (!field.validity.badInput) change(list, index, spec, field.value);
-            }}
-          />
-        )}
-        {spec.input === "lines" && (
-          <textarea {...common} rows={3} value={Array.isArray(value) ? value.join("\n") : ""} onInput={(event) => change(list, index, spec, (event.currentTarget as HTMLTextAreaElement).value)} />
-        )}
-        {spec.input === "level" && (
-          <select {...common} value={String(value ?? "")} onChange={(event) => change(list, index, spec, (event.currentTarget as HTMLSelectElement).value)}>
-            {!LEVELS.some((level) => level === value) && <option value={String(value ?? "")}>{String(value ?? "")}</option>}
-            {LEVELS.map((level) => (
-              <option value={level} key={level}>
-                {level === "native" ? text.levelNative : level}
-              </option>
-            ))}
-          </select>
-        )}
-        {spec.input === "contact-kind" && (
-          <select {...common} value={String(value ?? "")} onChange={(event) => change(list, index, spec, (event.currentTarget as HTMLSelectElement).value)}>
-            {CONTACT_KINDS.map((kind) => (
-              <option value={kind} key={kind}>
-                {text.contactKinds[kind]}
-              </option>
-            ))}
-          </select>
-        )}
-      </label>
-    );
-  };
+  const field = (list: FactList, index: number, fact: FactRecord, spec: FieldSpec) => (
+    <FactField key={spec.key} text={text} list={list} spec={spec} fact={fact} onChange={(raw) => change(list, index, spec, raw)} />
+  );
 
   const factCard = (list: FactList, index: number, fact: FactRecord, withListName: boolean) => (
     <div class="profile-fact" key={fact.id} data-fact={fact.id} data-uncertain={fact.uncertain === true ? "true" : "false"}>
@@ -465,81 +381,94 @@ export function SettingsProfile({ messages, store, tasks, newId = () => crypto.r
   const cannotRun = plan.ready ? (callable ? undefined : text.cannotRun.notSetUp(providerName)) : plan.reason === "off" ? text.cannotRun.off : plan.reason === "not-set-up" ? text.cannotRun.notSetUp(providerName) : text.cannotRun.missingCapability;
   const existing = stored.state === "profile" ? stored.profile : undefined;
   const blocked = stored.state === "unreadable";
+  const modes = (existing ? ["edit", "cv", "facts"] : ["cv", "facts"]) as readonly Mode[];
+  const modeButtons = (
+    <div class="profile-modes" role="group" aria-label={text.modesLabel}>
+      {modes.map((choice) => (
+        <button type="button" class={mode === choice ? undefined : "plain"} data-mode-button={choice} aria-pressed={mode === choice} key={choice} onClick={() => setMode(choice)}>
+          {text.modes[choice]}
+        </button>
+      ))}
+    </div>
+  );
+  // The editor stays mounted while another mode is shown, so that its unsaved changes survive a look at the import.
+  const editing = mode === "edit" && existing !== undefined;
   return (
-    <div class="profile-import" data-stage="paste" data-mode={mode}>
-      <div class="profile-modes" role="group" aria-label={text.modesLabel}>
-        {(["cv", "facts"] as const).map((choice) => (
-          <button type="button" class={mode === choice ? undefined : "plain"} data-mode-button={choice} aria-pressed={mode === choice} key={choice} onClick={() => setMode(choice)}>
-            {text.modes[choice]}
-          </button>
-        ))}
-      </div>
-      <p class="setting-hint">{mode === "facts" ? text.factsIntro : text.intro}</p>
-      {existing && <p class="setting-hint">{text.savedProfile(existing.profileVersion, existing.master.positions.length, existing.master.skills.length)}</p>}
-      {stored.state === "unreadable" && (
-        <p class="problem" role="alert">
-          {text.storedUnreadable(stored.message)}
-        </p>
-      )}
-      {cannotRun && (
-        <p class="problem" role="status">
-          {cannotRun}
-        </p>
-      )}
-      {mode === "cv" && (
-        <fieldset class="profile-source">
-          <legend>{text.sourceLabel}</legend>
-          <label>
-            <input type="radio" name="cv-source" value="text" checked={activeSource === "text"} onChange={() => setSource("text")} />
-            <span>{text.sourceText}</span>
-          </label>
-          <label>
-            <input type="radio" name="cv-source" value="pdf" checked={activeSource === "pdf"} disabled={!pdfAllowed} onChange={() => setSource("pdf")} />
-            <span>{text.sourcePdf}</span>
-          </label>
-          {plan.ready && !pdfAllowed && (
-            <p class="setting-hint" data-hint="pdf-unavailable">
-              {text.pdfUnavailable(providerName)}
-            </p>
-          )}
-        </fieldset>
-      )}
-      {input === "text" && (
-        <label class="profile-cv">
-          <span>{text.cvLabel}</span>
-          <textarea rows={12} placeholder={text.cvPlaceholder} value={cv} spellcheck={false} onInput={(event) => setCv((event.currentTarget as HTMLTextAreaElement).value)} />
-        </label>
-      )}
-      {input === "pdf" && (
-        <div class="profile-file">
-          <label>
-            <span>{text.pdfLabel}</span>
-            <input type="file" accept="application/pdf,.pdf" onChange={(event) => chooseFile((event.currentTarget as HTMLInputElement).files?.[0])} />
-          </label>
-          <p class="setting-hint">{text.pdfHint(MAX_CV_PDF_BYTES / (1024 * 1024))}</p>
-          {pdf && <p class="setting-hint" data-file-ready>{text.pdfReady(pdf.name)}</p>}
-          {fileProblem && (
-            <p class="problem" role="alert" data-file-problem={fileProblem}>
-              {text.fileProblems[fileProblem](MAX_CV_PDF_BYTES / (1024 * 1024))}
-            </p>
-          )}
+    <div class="profile-import" data-stage={editing ? "edit" : "paste"} data-mode={mode}>
+      {modeButtons}
+      {existing && (
+        <div hidden={!editing}>
+          <ProfileEditor messages={messages} store={store} profile={existing} newId={newId} onSaved={(profile) => setStored({ state: "profile", profile })} onReload={loadStored} />
         </div>
       )}
-      {input === "facts" && (
-        <label class="profile-facts">
-          <span>{text.factsLabel}</span>
-          <textarea rows={8} placeholder={text.factsPlaceholder} value={factsText} spellcheck={false} onInput={(event) => setFactsText((event.currentTarget as HTMLTextAreaElement).value)} />
-        </label>
-      )}
-      {failure !== undefined && (
-        <p class="problem" role="alert">
-          {text.failed(failure)}
-        </p>
-      )}
-      <div class="profile-actions">
-        <button type="button" disabled={!callable || blocked || !hasInput || (mode === "facts" && stored.state === "loading")} onClick={() => setStage("confirm")}>
-          {mode === "facts" ? text.extractFacts : text.extract}
-        </button>
+      <div class="profile-import-form" hidden={editing}>
+        <p class="setting-hint">{mode === "facts" ? text.factsIntro : text.intro}</p>
+        {existing && <p class="setting-hint">{text.savedProfile(existing.profileVersion, existing.master.positions.length, existing.master.skills.length)}</p>}
+        {stored.state === "unreadable" && (
+          <p class="problem" role="alert">
+            {text.storedUnreadable(stored.message)}
+          </p>
+        )}
+        {cannotRun && (
+          <p class="problem" role="status">
+            {cannotRun}
+          </p>
+        )}
+        {mode === "cv" && (
+          <fieldset class="profile-source">
+            <legend>{text.sourceLabel}</legend>
+            <label>
+              <input type="radio" name="cv-source" value="text" checked={activeSource === "text"} onChange={() => setSource("text")} />
+              <span>{text.sourceText}</span>
+            </label>
+            <label>
+              <input type="radio" name="cv-source" value="pdf" checked={activeSource === "pdf"} disabled={!pdfAllowed} onChange={() => setSource("pdf")} />
+              <span>{text.sourcePdf}</span>
+            </label>
+            {plan.ready && !pdfAllowed && (
+              <p class="setting-hint" data-hint="pdf-unavailable">
+                {text.pdfUnavailable(providerName)}
+              </p>
+            )}
+          </fieldset>
+        )}
+        {input === "text" && (
+          <label class="profile-cv">
+            <span>{text.cvLabel}</span>
+            <textarea rows={12} placeholder={text.cvPlaceholder} value={cv} spellcheck={false} onInput={(event) => setCv((event.currentTarget as HTMLTextAreaElement).value)} />
+          </label>
+        )}
+        {input === "pdf" && (
+          <div class="profile-file">
+            <label>
+              <span>{text.pdfLabel}</span>
+              <input type="file" accept="application/pdf,.pdf" onChange={(event) => chooseFile((event.currentTarget as HTMLInputElement).files?.[0])} />
+            </label>
+            <p class="setting-hint">{text.pdfHint(MAX_CV_PDF_BYTES / (1024 * 1024))}</p>
+            {pdf && <p class="setting-hint" data-file-ready>{text.pdfReady(pdf.name)}</p>}
+            {fileProblem && (
+              <p class="problem" role="alert" data-file-problem={fileProblem}>
+                {text.fileProblems[fileProblem](MAX_CV_PDF_BYTES / (1024 * 1024))}
+              </p>
+            )}
+          </div>
+        )}
+        {input === "facts" && (
+          <label class="profile-facts">
+            <span>{text.factsLabel}</span>
+            <textarea rows={8} placeholder={text.factsPlaceholder} value={factsText} spellcheck={false} onInput={(event) => setFactsText((event.currentTarget as HTMLTextAreaElement).value)} />
+          </label>
+        )}
+        {failure !== undefined && (
+          <p class="problem" role="alert">
+            {text.failed(failure)}
+          </p>
+        )}
+        <div class="profile-actions">
+          <button type="button" disabled={!callable || blocked || !hasInput || (mode === "facts" && stored.state === "loading")} onClick={() => setStage("confirm")}>
+            {mode === "facts" ? text.extractFacts : text.extract}
+          </button>
+        </div>
       </div>
     </div>
   );
